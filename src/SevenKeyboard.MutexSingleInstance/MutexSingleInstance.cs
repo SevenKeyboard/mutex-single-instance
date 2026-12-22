@@ -100,7 +100,7 @@ public static partial class MutexSingleInstance
         return windows.Count;
     }
 
-    // Like the original, this explicitly targets every instance, including the caller.
+    // This explicitly targets every instance, including the caller.
     // Returns false when any instance could not be confirmed closed; the rest are still processed.
     public static bool TerminateProcesses(string? name = null, double winCloseTimeout = 4, double processCloseTimeout = 4)
     {

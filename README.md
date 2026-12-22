@@ -79,9 +79,8 @@ name is passed through to Windows and does not select the default identity.
 
 Discovery uses windows on the calling thread's desktop. A `Global\` mutex name
 does not make cross-session window discovery possible. Each registration has one
-hidden receiving window, found by its C#-specific title. Both processes must use
-the same name and message to cooperate; this protocol does not coordinate with
-the AutoHotkey implementation. This is coordination between cooperating
+hidden receiving window, found by its title. Both processes must use this library
+with the same name and message to cooperate. This is coordination between cooperating
 applications, not authentication.
 
 ## Other operations
