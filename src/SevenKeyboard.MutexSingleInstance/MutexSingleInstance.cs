@@ -307,6 +307,15 @@ public static partial class MutexSingleInstance
             {
                 try
                 {
+                    // Own the mutex before creating the window. This wait handles no messages, so a window
+                    // created earlier would freeze any program that broadcasts a message meanwhile.
+                    owned = AcquireOwnership();
+                    if (!owned)
+                    {
+                        _ready.SetResult(0);
+                        return;
+                    }
+
                     NativeMethods.WNDCLASSW definition = new()
                     {
                         lpfnWndProc = Marshal.GetFunctionPointerForDelegate(_windowProcedure),
@@ -323,9 +332,8 @@ public static partial class MutexSingleInstance
                     // Lets lower-integrity instances reach an elevated receiver; failure only limits that case.
                     NativeMethods.ChangeWindowMessageFilterEx(window, _message, NativeMethods.MSGFLT_ALLOW, 0);
 
-                    owned = AcquireOwnership();
-                    // Publish the title only as the owner, so waiting registrations never close each other.
-                    if (owned && !NativeMethods.SetWindowTextW(window, BuildWindowTitle(_name)))
+                    // Publish the title last: other instances find the window by it and may post at once.
+                    if (!NativeMethods.SetWindowTextW(window, BuildWindowTitle(_name)))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
                 catch (Exception error)
@@ -334,9 +342,7 @@ public static partial class MutexSingleInstance
                     return;
                 }
 
-                _ready.SetResult(owned ? window : 0);
-                if (!owned)
-                    return;
+                _ready.SetResult(window);
 
                 // GetMessageW returns 0 for WM_QUIT and -1 on failure; both end the loop and release the window.
                 while (NativeMethods.GetMessageW(out NativeMethods.MSG message, 0, 0, 0) > 0)

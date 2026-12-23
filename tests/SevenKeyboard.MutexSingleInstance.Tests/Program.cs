@@ -204,6 +204,9 @@ internal static class Program
         Child b = scope.Start("guard");
         Thread.Sleep(300);
         Require(CountWindows(scope.Name) == 1, "Waiting registration published its receiving window.");
+        // It handles no messages yet, so a window would freeze any program that broadcasts one.
+        Require(CountLibraryWindows(a.Process.Id) == 1, "The owner's window was not recognized.");
+        Require(CountLibraryWindows(b.Process.Id) == 0, "Waiting registration has a window that answers no messages.");
         Require(MutexSingleInstance.GetExistingHwnd(scope.Name) == ownerWindow, "The owner changed while it was still running.");
         a.Send("STOP");
         a.Exit();
@@ -360,6 +363,24 @@ internal static class Program
         return count;
     }
 
+    // Every window of the library in that process, with or without a published title.
+    private static int CountLibraryWindows(int processId)
+    {
+        int count = 0;
+        Native.EnumCallback callback = (window, _) =>
+        {
+            Native.GetWindowThreadProcessId(window, out uint owner);
+            StringBuilder name = new(256);
+            Native.GetClassNameW(window, name, name.Capacity);
+            if (owner == processId && name.ToString().StartsWith("SevenKeyboard.MutexSingleInstance.", StringComparison.Ordinal))
+                count++;
+            return true;
+        };
+        Require(Native.EnumWindows(callback, 0), "Window enumeration failed.");
+        GC.KeepAlive(callback);
+        return count;
+    }
+
     private static void WaitUntil(Func<bool> predicate, string error)
     {
         Stopwatch timer = Stopwatch.StartNew();
@@ -448,6 +469,8 @@ internal static class Program
         internal static extern bool EnumWindows(EnumCallback callback, nint lParam);
         [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
         internal static extern int GetWindowTextW(nint window, StringBuilder text, int capacity);
+        [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
+        internal static extern int GetClassNameW(nint window, StringBuilder name, int capacity);
         [DllImport("user32.dll", ExactSpelling = true)]
         internal static extern uint GetWindowThreadProcessId(nint window, out uint processId);
         [DllImport("user32.dll", ExactSpelling = true, CharSet = CharSet.Unicode)]
