@@ -2,7 +2,7 @@
 
 Named mutex-based single-instance helper for C#.
 
-Windows / .NET 10 / NativeAOT compatible · 3.0.1 · MIT License
+Windows / .NET 10 / NativeAOT compatible · 3.0.2 · MIT License
 
 ## Build and reference
 
