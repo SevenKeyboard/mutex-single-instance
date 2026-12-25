@@ -164,16 +164,20 @@ public static partial class MutexSingleInstance
         string title = BuildWindowTitle(name);
         nint ownWindow = _window?.Handle ?? 0;
         List<nint> windows = new();
-        char[] titleBuffer = new char[title.Length + 1];
+        // Leave room for one extra character so a growing title cannot match by truncation.
+        char[] titleBuffer = new char[title.Length + 2];
 
         NativeMethods.EnumWindowsProcedure callback = (window, _) =>
         {
-            if (window == ownWindow && !includeSelf)
+            // Local title reads send synchronous messages. The caller's UI thread may be
+            // waiting for Register, and only our published receiver can be a local match.
+            if (NativeMethods.GetWindowThreadProcessId(window, out uint processId) == 0
+                || (processId == Environment.ProcessId && (!includeSelf || window != ownWindow)))
                 return true;
             if (NativeMethods.GetWindowTextLengthW(window) != title.Length)
                 return true;
             int titleLength = NativeMethods.GetWindowTextW(window, titleBuffer, titleBuffer.Length);
-            if (new string(titleBuffer, 0, titleLength) != title)
+            if (titleLength != title.Length || !titleBuffer.AsSpan(0, titleLength).SequenceEqual(title))
                 return true;
 
             windows.Add(window);
