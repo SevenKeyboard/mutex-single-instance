@@ -115,15 +115,17 @@ public static partial class MutexSingleInstance
         foreach (nint window in GetInstanceWindows(name, includeSelf: true))
         {
             NativeMethods.GetWindowThreadProcessId(window, out uint processId);
+            // Open the process first. Its ID cannot be reused by another program while the handle is held.
+            using SafeProcessHandle process = NativeMethods.OpenProcess(NativeMethods.SYNCHRONIZE | NativeMethods.PROCESS_TERMINATE, false, processId);
+            int openError = Marshal.GetLastWin32Error();
             NativeMethods.PostMessageW(window, NativeMethods.WM_CLOSE, 0, 0);
             if (WaitForWindowToClose(window, winCloseTimeout))
                 continue;
 
-            using SafeProcessHandle process = NativeMethods.OpenProcess(NativeMethods.SYNCHRONIZE | NativeMethods.PROCESS_TERMINATE, false, processId);
             if (process.IsInvalid)
             {
                 // ERROR_INVALID_PARAMETER means the process has already exited.
-                if (Marshal.GetLastWin32Error() != NativeMethods.ERROR_INVALID_PARAMETER)
+                if (openError != NativeMethods.ERROR_INVALID_PARAMETER)
                     allClosed = false;
                 continue;
             }
