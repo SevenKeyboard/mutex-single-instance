@@ -262,6 +262,7 @@ public static partial class MutexSingleInstance
         private readonly string _name;
         private readonly uint _message;
         private readonly Action _closeRequested;
+        private readonly ExecutionContext? _closeContext;
         private readonly SafeWaitHandle _mutex;
         private readonly double _timeout;
         private readonly NativeMethods.WindowProcedure _windowProcedure;
@@ -277,11 +278,14 @@ public static partial class MutexSingleInstance
             _name = name;
             _message = message;
             _closeRequested = closeRequested;
+            _closeContext = ExecutionContext.Capture();
             _mutex = mutex;
             _timeout = timeout;
             _windowProcedure = WindowProc;
             _thread = new Thread(Run) { IsBackground = true, Name = "MutexSingleInstance" };
-            _thread.Start();
+            // Register waits while holding Sync. A caller's AsyncLocal handler on this
+            // thread could reenter registration before the receiver signals readiness.
+            _thread.UnsafeStart();
             try
             {
                 Handle = _ready.Task.GetAwaiter().GetResult();
@@ -402,11 +406,20 @@ public static partial class MutexSingleInstance
             if (message == _message || message == NativeMethods.WM_CLOSE)
             {
                 if (Interlocked.Exchange(ref _closeQueued, 1) == 0)
-                    ThreadPool.QueueUserWorkItem(_ => InvokeCloseRequested());
+                    ThreadPool.QueueUserWorkItem(DispatchCloseRequested);
                 return 0;
             }
 
             return NativeMethods.DefWindowProcW(window, message, wParam, lParam);
+        }
+
+        private void DispatchCloseRequested(object? state)
+        {
+            // Preserve the registration context only for the application's callback.
+            if (_closeContext is null)
+                InvokeCloseRequested();
+            else
+                ExecutionContext.Run(_closeContext, static owner => ((InstanceWindow)owner!).InvokeCloseRequested(), this);
         }
 
         private void InvokeCloseRequested()

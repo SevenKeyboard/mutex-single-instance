@@ -22,6 +22,7 @@ internal static class Program
                 ("Unregister and repeated registration", Reregister),
                 ("Default and truncated names", Names),
                 ("Repeated close requests and callback unregister", Callbacks),
+                ("Registration context belongs only to the close callback", RegistrationContext),
                 ("No-wait registration does not take over", NoWaitTakeover),
                 ("Registration waits for the owner to exit", WaitForOwner),
                 ("Timeout returns false without registering", WaitBudget),
@@ -141,6 +142,30 @@ internal static class Program
         MutexSingleInstance.CloseInstances(scope.Name, includeSelf: true);
         Require(disposed.Wait(Timeout), "Callback Unregister deadlocked.");
         Require(!MutexSingleInstance.IsAlreadyExisting(scope.Name), "Callback did not release registration.");
+    }
+
+    private static void RegistrationContext(TestScope scope)
+    {
+        int transfers = 0;
+        var ambient = new AsyncLocal<int>(change =>
+        {
+            if (change.ThreadContextChanged && change.CurrentValue == 42)
+                Interlocked.Increment(ref transfers);
+        });
+        var observed = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ambient.Value = 42;
+        try
+        {
+            Require(MutexSingleInstance.Register(() => observed.TrySetResult(ambient.Value), scope.Name),
+                "Registration failed.");
+            Require(Volatile.Read(ref transfers) == 0, "The receiver ran a caller context handler during startup.");
+        }
+        finally
+        {
+            ambient.Value = 0;
+        }
+        Require(MutexSingleInstance.CloseInstances(scope.Name, includeSelf: true) == 1, "Missing receiver.");
+        Require(observed.Task.Wait(Timeout) && observed.Task.Result == 42, "The callback lost the registration context.");
     }
 
     private static void NoWaitTakeover(TestScope scope)
