@@ -23,7 +23,6 @@ public static partial class MutexSingleInstance
     private const string NamespaceId = "{2A89458C-A9A1-402F-A3E6-BCB6848608EA}";
     private static readonly object Sync = new();
     private static readonly string DefaultMutexName = CreateDefaultMutexName();
-    private static SafeWaitHandle? _mutex;
     private static InstanceWindow? _window;
 
     public static uint TerminateMessage { get; } = RegisterTerminateMessage();
@@ -43,11 +42,7 @@ public static partial class MutexSingleInstance
             ReleaseRegistration();
             try
             {
-                _mutex = CreateOrOpenMutex(name, out _, NativeMethods.SYNCHRONIZE | NativeMethods.MUTEX_MODIFY_STATE);
-                if (_mutex == null)
-                    return false;
-
-                _window = new InstanceWindow(name, closeMessage, closeRequested, _mutex, previousExitTimeout);
+                _window = new InstanceWindow(name, closeMessage, closeRequested, previousExitTimeout);
                 if (_window.Handle != 0)
                     return true;
 
@@ -212,8 +207,6 @@ public static partial class MutexSingleInstance
     {
         _window?.Dispose();
         _window = null;
-        _mutex?.Dispose();
-        _mutex = null;
     }
 
     //--------------------------------------------------
@@ -263,7 +256,7 @@ public static partial class MutexSingleInstance
         private readonly uint _message;
         private readonly Action _closeRequested;
         private readonly ExecutionContext? _closeContext;
-        private readonly SafeWaitHandle _mutex;
+        private SafeWaitHandle? _mutex;
         private readonly double _timeout;
         private readonly NativeMethods.WindowProcedure _windowProcedure;
         private readonly Thread _thread;
@@ -273,13 +266,12 @@ public static partial class MutexSingleInstance
         // Zero when ownership was not acquired within the timeout; the window thread has then ended.
         internal nint Handle { get; }
 
-        internal InstanceWindow(string name, uint message, Action closeRequested, SafeWaitHandle mutex, double timeout)
+        internal InstanceWindow(string name, uint message, Action closeRequested, double timeout)
         {
             _name = name;
             _message = message;
             _closeRequested = closeRequested;
             _closeContext = ExecutionContext.Capture();
-            _mutex = mutex;
             _timeout = timeout;
             _windowProcedure = WindowProc;
             _thread = new Thread(Run) { IsBackground = true, Name = "MutexSingleInstance" };
@@ -363,7 +355,8 @@ public static partial class MutexSingleInstance
                 if (window != 0)
                     NativeMethods.DestroyWindow(window);
                 if (owned)
-                    NativeMethods.ReleaseMutex(_mutex);
+                    NativeMethods.ReleaseMutex(_mutex!);
+                _mutex?.Dispose();
                 if (windowClass != 0)
                     NativeMethods.UnregisterClassW(className, module);
                 GC.KeepAlive(_windowProcedure);
@@ -378,6 +371,9 @@ public static partial class MutexSingleInstance
             Stopwatch timer = Stopwatch.StartNew();
             while (true)
             {
+                // A lower-integrity caller may discover the receiver but not open the mutex.
+                // Do not keep a synchronize-only handle alive: the restricted object must disappear.
+                _mutex ??= CreateOrOpenMutex(_name, out _, NativeMethods.SYNCHRONIZE | NativeMethods.MUTEX_MODIFY_STATE);
                 foreach (nint owner in GetInstanceWindows(_name, includeSelf: false))
                 {
                     if (requested.Add(owner))
@@ -385,6 +381,13 @@ public static partial class MutexSingleInstance
                 }
 
                 uint remaining = GetRemainingWaitMilliseconds(_timeout, timer.Elapsed.TotalMilliseconds);
+                if (_mutex == null)
+                {
+                    if (remaining == 0)
+                        return false;
+                    Thread.Sleep((int)Math.Min(remaining, 20u));
+                    continue;
+                }
                 uint result = NativeMethods.WaitForSingleObject(_mutex, Math.Min(remaining, RescanMilliseconds));
                 switch (result)
                 {

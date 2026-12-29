@@ -2,7 +2,7 @@
 
 Named mutex-based single-instance helper for C#.
 
-Windows / .NET 10 / NativeAOT compatible · 3.0.2 · MIT License
+Windows / .NET 10 / NativeAOT compatible · 3.0.3 · MIT License
 
 ## Build and reference
 
@@ -51,10 +51,12 @@ default) tries once without waiting, and a negative value waits indefinitely.
 or has stopped responding. Among processes waiting at the same time, the order in
 which they become the owner is not defined.
 
-If the mutex exists but this process may not open it, as when a non-elevated process
-starts while an elevated instance is running, `Register` returns `false` without
-registering or requesting closure. Invalid arguments and receiving-window setup
-failures throw exceptions.
+If access to the mutex is denied, a normal caller still asks the elevated
+receiver to close. It retries opening or creating the mutex within the same
+timeout. A zero timeout posts to visible receivers once and returns false on
+denial. Registration requires ownership. A missing receiver, a blocked message,
+an uncooperative owner or another handle keeping the inaccessible mutex alive
+can prevent takeover. Invalid arguments and window setup failures throw.
 
 The close callback runs on the thread pool, with at most one request pending or
 running at a time.
@@ -111,3 +113,9 @@ dotnet publish tests/SevenKeyboard.MutexSingleInstance.Tests -c Release -r win-x
 ```
 
 Run the published executable to verify NativeAOT behavior as well.
+
+For a same-desktop VM check, build and sign tests/ElevationProbe. Run
+`ElevationProbe owner` elevated, then `ElevationProbe replace` normally.
+The owner prints receipt and delays release by 200 ms. The normal process
+must acquire within its one-second budget. Repeat with `ignore` instead of
+`owner` to check that the normal process times out (exit 1).
